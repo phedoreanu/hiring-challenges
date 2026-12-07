@@ -1,0 +1,33 @@
+flowchart TB
+    subgraph ONPREM["On premises: server zone"]
+        direction LR
+        SRC[("On-prem sources<br/>ERP, OT historian, file shares")]
+        VM["Existing Linux VM<br/>one container per job<br/>systemd timer or current scheduler"]
+        MON["Monitoring<br/>exit code, duration, rows written"]
+        SRC -->|read locally| VM
+        VM --> MON
+    end
+
+    FW{{"Firewall / proxy: outbound HTTPS only, FQDN allowlist<br/>ExpressRoute or VPN, no inbound connections"}}
+    VM --> FW
+
+    subgraph AZ["Azure: Axpo tenant"]
+        direction LR
+        ENTRA["Entra ID<br/>Arc managed identity<br/>or certificate on a service principal"]
+        subgraph DBX["Azure Databricks"]
+            direction TB
+            UC["Unity Catalog (single catalog)<br/>external location + EXTERNAL USE SCHEMA"]
+            CONS["Consumers: jobs, SQL, BI<br/>read a view: on-prem table,<br/>or Databricks table on rollback"]
+            ALERT["Freshness alert<br/>on last Delta commit"]
+            OLD["Original Databricks job<br/>paused for rollback"]
+        end
+        ADLS[("ADLS Gen2 container<br/>Delta table files<br/>private endpoint")]
+    end
+
+    FW -->|"1. get token"| ENTRA
+    FW -->|"2. get short-lived<br/>table credential"| UC
+    FW -->|"3. write Parquet<br/>+ Delta commit"| ADLS
+    UC -. "maps table to path,<br/>grants, audit" .- ADLS
+    CONS --> UC
+    ALERT --> UC
+    OLD -. "keeps its own table:<br/>rollback target" .-> ADLS
